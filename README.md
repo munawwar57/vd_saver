@@ -1,5 +1,7 @@
 # vd_saver API
 
+Not deployed yet. Open tasks and next steps are in [REMAINING_WORK.md](REMAINING_WORK.md).
+
 Looks up a public video post from its URL, using only the platforms' official APIs.
 
 `POST /api/v1/extract` with header `X-API-Key` and body `{"url": "https://..."}`. `GET /health` needs no key.
