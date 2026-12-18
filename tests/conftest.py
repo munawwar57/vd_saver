@@ -7,10 +7,12 @@ import pytest
 from fastapi.testclient import TestClient
 from yt_dlp.extractor.facebook import FacebookIE, FacebookReelIE
 from yt_dlp.extractor.instagram import InstagramIE
+from yt_dlp.extractor.linkedin import LinkedInIE
 from yt_dlp.extractor.tiktok import TikTokIE
 
 from app import main
 from app.core import network, security
+from app.services.public_pages import PinPageIE
 
 KEY = {"X-API-Key": "test-key"}
 
@@ -64,7 +66,7 @@ def ytdlp(monkeypatch):
             if isinstance(result, Exception):
                 raise result
             return result(self) if callable(result) else dict(result)
-        for extractor in (FacebookIE, FacebookReelIE, InstagramIE, TikTokIE):
+        for extractor in (FacebookIE, FacebookReelIE, InstagramIE, TikTokIE, LinkedInIE, PinPageIE):
             monkeypatch.setattr(extractor, "_real_extract", real_extract)
         monkeypatch.setattr(InstagramIE, "_real_initialize", lambda self: None)
     install.urls = []

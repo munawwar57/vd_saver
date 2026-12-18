@@ -13,18 +13,23 @@ Last checked against the real platforms on 2026-12-18, with a server on a develo
 | --- | --- | --- |
 | Facebook | **Works** | `/reel/ID`, `/PAGE/videos/ID`, `/video.php?v=ID`, `/watch/?v=ID` |
 | Instagram | **Works** | `/reel/CODE`, `/p/CODE`, posts with several videos (`?img_index=N`) |
+| LinkedIn | **Works** | `/posts/...`, `/feed/update/urn:li:activity:ID`, `/embed/feed/update/urn:li:ugcPost:ID` |
+| Pinterest | **Works** | `/pin/ID`, including idea pins and country sites such as `pinterest.co.uk` |
 | TikTok | **Does not work** | Every request got an anti-bot page. The reply is `platform_blocked` |
 | Threads | **Not supported** without a token | yt-dlp cannot read Threads. The reply is `platform_not_configured` |
 
 Not checked with a live link: `fb.watch`, `facebook.com/share/...`, `instagram.com/share/...`, Facebook post, group and
-`story.php` links, and Threads with a token. The code handles them and automated tests cover them, but with
-simulated replies.
+`story.php` links, `lnkd.in` and `pin.it` short links, LinkedIn posts without a video, and Threads with a token. The code handles
+them and automated tests cover them, but with simulated replies.
+
+A pin that only embeds a video from another site, such as Vimeo, is answered with `download_unavailable`.
 
 This service does not get around protections. It never logs in, sends no account cookies, does not solve bot checks,
 does not imitate a browser's network fingerprint, and does not fake its country, although yt-dlp can do some of that.
 
-**Terms of service:** the `robots.txt` of Facebook, Instagram and Threads forbids automated data collection without
-written permission, and app stores have their own rules about video downloaders. Check both before you publish.
+**Terms of service:** the `robots.txt` of Facebook, Instagram, Threads and LinkedIn forbids automated access without
+permission, and Pinterest's disallows every page for crawlers it has not listed. App stores have their own rules about
+video downloaders. Check both before you publish.
 
 ## API
 

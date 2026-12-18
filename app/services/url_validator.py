@@ -6,13 +6,13 @@ URL form that yt-dlp understands is not turned away here.
 
 import re
 from dataclasses import dataclass
-from urllib.parse import parse_qs, urlencode, urljoin, urlsplit
+from urllib.parse import parse_qs, unquote, urlencode, urljoin, urlsplit
 
 from yt_dlp.extractor.facebook import FacebookIE
 
 from ..core.network import GuardedSession
 from ..errors import ApiError
-from .platform_detector import Platform, detect
+from .platform_detector import PLATFORMS, Platform, detect
 
 MAX_SHARE_HOPS = 4
 
@@ -23,6 +23,11 @@ _IG_POST = re.compile(r"^/(?:[^/]+/)?(?:p|reels?(?!/audio/)|tv)/([A-Za-z0-9_-]{5
 _TT_SHORT = re.compile(r"^/t/[A-Za-z0-9_-]+/?$")
 _TT_VIDEO = re.compile(r"^/(?:(?:@[^/]*|share)/video|v|embed(?:/v\d+)?|player/v1)/(\d{5,25})(?:\.html)?/?$")
 _TH_POST = re.compile(r"^/(?:@[A-Za-z0-9._]{1,30}/post|t)/[A-Za-z0-9_-]{5,64}(?=/|$)")
+_LI_POST = re.compile(r"^/posts/[^/]+-\d{10,25}-\w{4}/?$")
+_LI_URN = re.compile(r"^/(?:embed/)?feed/update/(urn:li:(?:activity|ugcPost|share):\d{10,25})/?$")
+_LI_SHORT = re.compile(r"^/(?:p/)?[A-Za-z0-9_-]+/?$")
+_PIN = re.compile(r"^/pin/(?:[^/]+--)?(\d{5,25})(?:/|$)")
+_PIN_SHORT = re.compile(r"^/url_shortener/[A-Za-z0-9_-]+/redirect/?$")
 
 
 @dataclass(frozen=True)
@@ -49,8 +54,9 @@ def parse(url: str) -> VideoUrl:
 
     platform = detect(host)
     if not platform:
+        names = [platform.label for platform in PLATFORMS]
         raise ApiError(422, "unsupported_platform",
-                       "Only Facebook, Instagram, TikTok and Threads URLs are supported.")
+                       f"Only {', '.join(names[:-1])} and {names[-1]} URLs are supported.")
     video = _CANONICAL[platform.name](platform, host, parts.path, parse_qs(parts.query))
     if not video:
         raise ApiError(400, "invalid_url", "This link does not point to a single video post.", platform=platform.name)
@@ -95,7 +101,23 @@ def _threads(platform: Platform, host: str, path: str, query: dict[str, list[str
     return None
 
 
-_CANONICAL = {"facebook": _facebook, "instagram": _instagram, "tiktok": _tiktok, "threads": _threads}
+def _linkedin(platform: Platform, host: str, path: str, query: dict[str, list[str]]) -> VideoUrl | None:
+    if host == "lnkd.in":
+        return VideoUrl(platform, f"https://lnkd.in{path}", is_share_link=True) if _LI_SHORT.match(path) else None
+    if match := _LI_URN.match(unquote(path)):
+        return VideoUrl(platform, f"https://www.linkedin.com/feed/update/{match[1]}")
+    return VideoUrl(platform, f"https://www.linkedin.com{path}") if _LI_POST.match(path) else None
+
+
+def _pinterest(platform: Platform, host: str, path: str, query: dict[str, list[str]]) -> VideoUrl | None:
+    if short := {"pin.it": _SHORT, "api.pinterest.com": _PIN_SHORT}.get(host):
+        return VideoUrl(platform, f"https://{host}{path}", is_share_link=True) if short.match(path) else None
+    match = _PIN.match(path)
+    return VideoUrl(platform, f"https://www.pinterest.com/pin/{match[1]}/") if match else None
+
+
+_CANONICAL = {"facebook": _facebook, "instagram": _instagram, "tiktok": _tiktok, "threads": _threads,
+              "linkedin": _linkedin, "pinterest": _pinterest}
 
 
 def resolve(session: GuardedSession, video: VideoUrl) -> VideoUrl:

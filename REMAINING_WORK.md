@@ -8,8 +8,8 @@ Update this file whenever a task below is finished or a fact here changes.
 | Area | State |
 | --- | --- |
 | API code (FastAPI and yt-dlp) | Done. The reply format is the same as in the first version |
-| Automated tests | 196 pass. Platform replies in them are simulated |
-| Facebook and Instagram downloads | **Verified** on 2026-12-18 with a local server and public posts |
+| Automated tests | 250 pass. Platform replies in them are simulated |
+| Facebook, Instagram, LinkedIn and Pinterest downloads | **Verified** on 2026-12-18 with a local server and public posts |
 | TikTok downloads | **Not working.** TikTok answers with a bot check, which this service must not bypass |
 | Threads downloads | **Not supported** without a token. With a token: never verified |
 | Hosting | **Not deployed.** No public URL exists |
@@ -41,6 +41,7 @@ The owner replaced the first version's "official APIs only" rule on 2026-12-18: 
 | `app/services/url_validator.py` | URL validation, and resolving of share links |
 | `app/services/extractor.py` | Job limits, timeout, short cache |
 | `app/services/ytdlp_engine.py` | Runs yt-dlp, and translates its results and errors |
+| `app/services/public_pages.py` | Changed yt-dlp extractors for TikTok, LinkedIn and Pinterest, so that only public pages are read |
 | `app/services/format_selector.py` | Chooses formats and checks each link |
 | `app/services/threads_api.py` | Optional official Threads API, only used when a token is set |
 | `app/errors.py` | The error type that becomes JSON |
@@ -57,7 +58,7 @@ python -m venv .venv
 .venv\Scripts\python.exe -m pytest -q
 ```
 
-Expected: `196 passed, 15 skipped`. The skipped tests are the live ones.
+Expected: `250 passed, 24 skipped`. The skipped tests are the live ones.
 
 Start a local server with a throwaway key:
 
@@ -110,26 +111,27 @@ $env:API_KEY = "YOUR-API-KEY"
 .venv\Scripts\python.exe -m pytest -q tests/test_live.py
 ```
 
-Expected: `12 passed, 3 skipped`.
+Expected: `21 passed, 3 skipped`.
 
-**This is the main open risk.** Facebook and Instagram were only checked from a developer PC. Platforms often treat
-the addresses of hosting companies more strictly, so a deployed server may get `login_required`, `upstream_rate_limited`
-or `video_not_found` for posts that work locally. Only this test can show that.
+**This is the main open risk.** All platforms were only checked from a developer PC. Platforms often treat the
+addresses of hosting companies more strictly, so a deployed server may get `login_required`, `platform_blocked`,
+`upstream_rate_limited` or `video_not_found` for posts that work locally. Only this test can show that.
 
-**Done when:** `GET /health` returns `{"status":"ok"}` from the public URL and the Facebook and Instagram
-tests pass.
+**Done when:** `GET /health` returns `{"status":"ok"}` from the public URL and the Facebook, Instagram, LinkedIn and
+Pinterest tests pass.
 
 ## Task 3: Check share links
 
-The short links that the Facebook and Instagram apps create could not be tested, because no live one was available.
-Copy a share link of a public video from each app, then run the live tests with it:
+The short links that the Facebook, Instagram, LinkedIn (`lnkd.in`) and Pinterest (`pin.it`) apps create could not be
+tested, because no live one was available. Copy a share link of a public video from each app, then run the live tests
+with it:
 
 ```powershell
 $env:LIVE_SHARE_URL = "https://www.facebook.com/share/r/..."
 .venv\Scripts\python.exe -m pytest -q tests/test_live.py
 ```
 
-**Done when:** it passes for both apps, and `README.md` lists those links as checked.
+**Done when:** it passes for all four apps, and `README.md` lists those links as checked.
 
 ## Task 4: Check the Android app
 
@@ -157,7 +159,7 @@ Codes marked "new" did not exist in the first version.
 | --- | --- | --- | --- |
 | `invalid_request` | 411, 413, 422 | The request body is wrong | Fix the request |
 | `invalid_url` | 400 | Malformed link, or not a link to a single video | Use the link of the video itself |
-| `unsupported_platform` | 422 | Not one of the four platforms | Nothing to fix |
+| `unsupported_platform` | 422 | Not one of the six platforms | Nothing to fix |
 | `unresolved_link` | 422 | A short share link did not lead to a video | Use the full video URL |
 | `private_video` (new) | 403 | The video is private | Nothing to fix |
 | `login_required` (new) | 403 | Only shown to logged-in users, for example because of an age limit | Nothing to fix |
@@ -165,7 +167,7 @@ Codes marked "new" did not exist in the first version.
 | `video_not_found` | 404 | Deleted, private or login-only. Platforms often do not say which | Check it in a private browser window |
 | `not_a_video` | 422 | The post has no video | Nothing to fix |
 | `download_unavailable` | 422 | No complete file is offered, or no link passed the check | Nothing to fix |
-| `platform_blocked` (new) | 422 | The platform wants a bot check | Expected for TikTok |
+| `platform_blocked` (new) | 422 | The platform wants a bot check, or refuses automated requests | Expected for TikTok. From LinkedIn it means that this server is blocked |
 | `platform_not_configured` | 503 | Threads without a valid token | Task 5 |
 | `rate_limited` | 429 | Over the limit for this API key | Wait, or raise `RATE_LIMIT_PER_MINUTE` |
 | `server_busy` (new) | 503 | Too many lookups at once | Wait, or raise `MAX_CONCURRENT_EXTRACTIONS` |
@@ -185,9 +187,14 @@ These are not bugs. Change them only if the owner asks.
 - Facebook sometimes offers its highest resolution only as separate video and audio files. Those are left out of the
   normal reply, because merging them needs FFmpeg, disk space and far more server time.
 - A post with several videos returns one: the one that `img_index` names, otherwise the first.
+- A Pinterest idea pin with several videos returns the first one.
+- Pinterest leaves the MP4 link of idea pins out of some page loads. The page is then loaded again, up to 6 times
+  (`MAX_PIN_PAGE_LOADS`). With 6 loads, 24 of 24 lookups worked; with 4, one of 28 ended in `download_unavailable`.
+- yt-dlp's own Pinterest extractor calls an internal endpoint, which the rules above exclude. `PinPageIE` reads the
+  public page instead, so a yt-dlp update does not repair it when Pinterest changes its page.
 - Live streams, stories, highlights and whole profiles are not supported.
 - The same video is answered from memory for 2 minutes (`CACHE_TTL_SECONDS`).
 - The rate limit is kept in memory per server process and resets on restart.
 - All users of one API key share its limit. A key built into a mobile app can be extracted, and every user of the
   app would share 60 requests per minute.
-- There is no download proxy, because the Facebook and Instagram links work without one.
+- There is no download proxy, because the links of all working platforms work without one.

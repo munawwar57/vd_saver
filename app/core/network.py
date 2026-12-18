@@ -112,7 +112,7 @@ class Guard:
 
     def check(self, url: str) -> None:
         host = self._host(url)
-        if host not in self.platform.hosts | self.platform.api_hosts and not self.is_media_url(url):
+        if not (self.platform.has_host(host) or host in self.platform.api_hosts or self.is_media_url(url)):
             raise BlockedDestination(f"Blocked a request to {redact(url)}")
 
     @staticmethod

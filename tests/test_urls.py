@@ -7,6 +7,7 @@ from app.services.url_validator import parse
 from test_api import assert_failure, post
 
 FB, IG, TT, TH = "https://www.facebook.com", "https://www.instagram.com", "https://www.tiktok.com", "https://www.threads.com"
+LI, PIN = "https://www.linkedin.com", "https://www.pinterest.com/pin/664281013778109217/"
 
 
 @pytest.mark.parametrize("url,status,code,platform", [
@@ -27,6 +28,11 @@ FB, IG, TT, TH = "https://www.facebook.com", "https://www.instagram.com", "https
     ("https://facebook.com.evil.example/reel/1234567890", 422, "unsupported_platform", None),
     ("https://evilfacebook.com/reel/1234567890", 422, "unsupported_platform", None),
     ("https://www.youtube.com/watch?v=dQw4w9WgXcQ", 422, "unsupported_platform", None),
+    ("https://ab/reel/1234567890", 422, "unsupported_platform", None),
+    ("https://uk.facebook.com.evil.example/reel/1234567890", 422, "unsupported_platform", None),
+    ("https://evil.pinterest.com/pin/664281013778109217/", 422, "unsupported_platform", None),
+    ("https://www.pinterest.info/pin/664281013778109217/", 422, "unsupported_platform", None),
+    ("https://uk.evillinkedin.com/feed/update/urn:li:activity:7016901149999955968", 422, "unsupported_platform", None),
     ("https://www.facebook.com/somepage", 400, "invalid_url", "facebook"),
     ("https://www.facebook.com/watch/?v=abc", 400, "invalid_url", "facebook"),
     ("https://www.facebook.com/l.php?u=https://evil.example/#!/x/posts/123456", 400, "invalid_url", "facebook"),
@@ -36,6 +42,13 @@ FB, IG, TT, TH = "https://www.facebook.com", "https://www.instagram.com", "https
     ("https://www.tiktok.com/@someone", 400, "invalid_url", "tiktok"),
     ("https://www.tiktok.com/@a/photo/6718335390845095173", 400, "invalid_url", "tiktok"),
     ("https://www.threads.com/@meta", 400, "invalid_url", "threads"),
+    ("https://www.linkedin.com/in/someone/", 400, "invalid_url", "linkedin"),
+    ("https://www.linkedin.com/learning/some-course/welcome", 400, "invalid_url", "linkedin"),
+    ("https://www.linkedin.com/events/7151241570371948544/", 400, "invalid_url", "linkedin"),
+    ("https://www.linkedin.com/redir/redirect?url=https://evil.example/", 400, "invalid_url", "linkedin"),
+    ("https://www.pinterest.com/someone/a-board/", 400, "invalid_url", "pinterest"),
+    ("https://www.pinterest.com/pin/create/button/?url=https://evil.example/", 400, "invalid_url", "pinterest"),
+    ("https://api.pinterest.com/v5/pins/664281013778109217", 400, "invalid_url", "pinterest"),
 ])
 def test_rejects_invalid_urls_without_outbound_requests(api, url, status, code, platform):
     assert_failure(post(api, url), status, code, platform)
@@ -62,6 +75,18 @@ def test_rejects_invalid_urls_without_outbound_requests(api, url, status, code, 
     ("https://www.tiktok.com/embed/v2/6718335390845095173", "tiktok", f"{TT}/@/video/6718335390845095173"),
     ("https://www.threads.net/@meta/post/DDzbnVKx57R?x=1", "threads", f"{TH}/@meta/post/DDzbnVKx57R"),
     ("https://www.threads.com/t/DDzbnVKx57R/", "threads", f"{TH}/t/DDzbnVKx57R"),
+    ("https://www.linkedin.com/posts/a_b-activity-7151241570371948544-4Gu7?utm_source=share&rcm=x", "linkedin",
+     f"{LI}/posts/a_b-activity-7151241570371948544-4Gu7"),
+    ("https://uk.linkedin.com/posts/a_b-ugcPost-6850898786781339649-mM20/", "linkedin",
+     f"{LI}/posts/a_b-ugcPost-6850898786781339649-mM20/"),
+    ("https://www.linkedin.com/feed/update/urn%3Ali%3Aactivity%3A7016901149999955968/", "linkedin",
+     f"{LI}/feed/update/urn:li:activity:7016901149999955968"),
+    ("https://www.linkedin.com/embed/feed/update/urn:li:ugcPost:6850898786781339649", "linkedin",
+     f"{LI}/feed/update/urn:li:ugcPost:6850898786781339649"),
+    ("https://pinterest.com/pin/664281013778109217", "pinterest", PIN),
+    ("https://uk.pinterest.com/pin/664281013778109217/?mt=login", "pinterest", PIN),
+    ("https://www.pinterest.co.uk/pin/a-slug--664281013778109217/", "pinterest", PIN),
+    ("https://www.pinterest.com/pin/664281013778109217/sent/?invite_code=x&sfo=1", "pinterest", PIN),
 ])
 def test_accepts_video_urls(url, platform, canonical):
     video = parse(url)
@@ -73,6 +98,8 @@ def test_accepts_video_urls(url, platform, canonical):
     ("https://www.facebook.com/share/1AbC/", "facebook"), ("https://www.instagram.com/share/reel/BAbc123", "instagram"),
     ("https://vm.tiktok.com/ZMabc/", "tiktok"), ("https://vt.tiktok.com/ZSabc", "tiktok"),
     ("https://www.tiktok.com/t/ZTabc/", "tiktok"), ("https://www.threads.com/share/NTMbbBtgS", "threads"),
+    ("https://lnkd.in/dAbc123", "linkedin"), ("https://lnkd.in/p/dAbc123", "linkedin"),
+    ("https://pin.it/4AbCdEfGh", "pinterest"),
 ])
 def test_recognizes_share_links(url, platform):
     video = parse(url)
@@ -105,6 +132,10 @@ def test_share_links_cannot_leave_the_platform(api, location):
     ("https://www.facebook.com/share/r/1AbC/", ["/reel/1234567890/?rdid=x"], f"{FB}/reel/1234567890"),
     ("https://vm.tiktok.com/ZMabc/", ["https://www.tiktok.com/t/ZTabc/", "/@a/video/6718335390845095173?_r=1"],
      f"{TT}/@/video/6718335390845095173"),
+    ("https://pin.it/4AbC", ["https://api.pinterest.com/url_shortener/4AbC/redirect/",
+                             "https://www.pinterest.com/pin/664281013778109217/sent/?invite_code=x"], PIN),
+    ("https://lnkd.in/p/dAbC", ["https://www.linkedin.com/posts/a_b-activity-7151241570371948544-4Gu7?x=1"],
+     f"{LI}/posts/a_b-activity-7151241570371948544-4Gu7"),
 ])
 def test_share_links_resolve_to_the_video(api, ytdlp, url, hops, expected):
     replies = iter(hops)
@@ -112,6 +143,17 @@ def test_share_links_resolve_to_the_video(api, ytdlp, url, hops, expected):
     ytdlp({"id": "1", "title": "x", "formats": []})
     assert post(api, url).json()["error"]["code"] == "not_a_video"  # reached the extractor
     assert ytdlp.urls == [expected]
+
+
+@pytest.mark.parametrize("url,platform,location", [
+    ("https://lnkd.in/dAbC", "linkedin", "https://evil.example/"),  # lnkd.in shortens links to any site
+    ("https://pin.it/4AbC", "pinterest", "http://169.254.169.254/"),
+    ("https://pin.it/4AbC", "pinterest", "https://www.pinterest.com/"),  # what a dead pin.it link does
+])
+def test_shorteners_cannot_lead_elsewhere(api, url, platform, location):
+    api.stub(lambda req: (302, {"Location": location}, b""))
+    assert_failure(post(api, url), 422, "unresolved_link", platform)
+    assert len(api.calls) == 1
 
 
 def test_malformed_redirect(api):

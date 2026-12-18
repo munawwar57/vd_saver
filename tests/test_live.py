@@ -1,7 +1,7 @@
 """Checks against a running server and the real platforms. Nothing is stubbed.
 
 Set BASE_URL and API_KEY. The sample posts are public ones from yt-dlp's own test list. Replace them with
-LIVE_FACEBOOK_URL or LIVE_INSTAGRAM_URL, and set LIVE_SHARE_URL or LIVE_THREADS_URL to test those too.
+LIVE_<PLATFORM>_URL, for example LIVE_LINKEDIN_URL, and set LIVE_SHARE_URL or LIVE_THREADS_URL to test those too.
 A platform counts as working only when its test passes here.
 """
 
@@ -20,6 +20,12 @@ SAMPLES = {
     "instagram": ["https://www.instagram.com/reel/Chunk8-jurw/",
                   "https://instagram.com/p/aye83DjauH/",
                   "https://www.instagram.com/p/BQ0eAlwhDrw/?img_index=2"],
+    "linkedin": ["https://www.linkedin.com/posts/the-mathworks_2_what-is-mathworks-cloud-center-activity-7151241570371948544-4Gu7",
+                 "https://www.linkedin.com/feed/update/urn:li:activity:7016901149999955968/",
+                 "https://www.linkedin.com/embed/feed/update/urn:li:ugcPost:6850898786781339649"],
+    "pinterest": ["https://www.pinterest.com/pin/664281013778109217/",
+                  "https://co.pinterest.com/pin/1084663891475263837/",
+                  "https://www.pinterest.co.uk/pin/a-slug--2885187256207927/"],
 }
 for name in SAMPLES:
     if own := os.getenv(f"LIVE_{name.upper()}_URL"):
@@ -76,6 +82,9 @@ def test_tiktok_works_or_says_why():
     ("https://www.facebook.com/reel/1", "invalid_url"),
     ("https://www.facebook.com/reel/99999999999999999", "video_not_found"),
     ("https://www.instagram.com/reel/AAAAAAAAAAA/", "video_not_found"),
+    ("https://www.linkedin.com/posts/x_y-activity-7151241570371948999-abcd", "video_not_found"),
+    ("https://www.pinterest.com/pin/99999999999999999/", "video_not_found"),
+    ("https://www.pinterest.com/pin/441282463481903715/", "download_unavailable"),  # embeds a Vimeo video
 ])
 def test_real_failures(url, code):
     body = call(url).json()

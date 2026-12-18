@@ -1,6 +1,7 @@
-"""How yt-dlp's results and failures become this API's replies. yt-dlp's page parsing is replaced here, so
-these tests do not prove that a platform works. See test_live.py for that."""
+"""How yt-dlp's results and failures become this API's replies. Platform pages are simulated here, so these
+tests do not prove that a platform works. See test_live.py for that."""
 
+import json
 import socket
 import threading
 
@@ -11,17 +12,20 @@ from yt_dlp.networking.exceptions import TransportError
 from yt_dlp.utils import ExtractorError, GeoRestrictedError
 
 from app.services import extractor, format_selector
+from app.services.public_pages import MAX_PIN_PAGE_LOADS
 from conftest import media
 from test_api import assert_failure, post
 
 FB_URL = "https://www.facebook.com/reel/1234567890"
 IG_URL = "https://www.instagram.com/reel/DAbc123/"
 TT_URL = "https://www.tiktok.com/@scout2015/video/6718335390845095173"
+LI_URL = "https://www.linkedin.com/posts/a_b-activity-7151241570371948544-4Gu7"
+PIN_URL = "https://www.pinterest.com/pin/664281013778109217/"
 CDN = "https://video.xx.fbcdn.net"
 
 
 def stream(name, **extra):
-    return {"format_id": name, "url": f"{CDN}/{name}.mp4", "ext": "mp4", **extra}
+    return {"format_id": name, "url": f"{CDN}/{name}.mp4", "ext": "mp4"} | extra
 
 
 def video(*formats, **extra):
@@ -132,10 +136,12 @@ def test_carousel_returns_the_linked_or_first_video(api, ytdlp, query, expected)
     (FB_URL, {"title": "9.9K views · 339 reactions | Nice | Page", "description": "Nice clip"}, "Nice clip"),
     (FB_URL, {"title": "119 reactions · 1.4K shares | Page on Reels"}, "Page on Reels"),
     (FB_URL, {"title": "Cats | Dogs", "description": "long text"}, "Cats | Dogs"),
+    (LI_URL, {"title": "#news | Jo Doe | 1,082 comments", "description": "long text"}, "#news | Jo Doe"),
+    (LI_URL, {"title": "Cloud Center? | MathWorks"}, "Cloud Center? | MathWorks"),
 ])
 def test_titles(api, ytdlp, url, info, title):
     api.stub(serve_media)
-    ytdlp({**video(stream("hd")), **info})
+    ytdlp({**video(stream("hd", url="https://dms.licdn.com/hd.mp4" if url == LI_URL else f"{CDN}/hd.mp4")), **info})
     assert post(api, url).json()["video_title"] == title
 
 
@@ -272,3 +278,107 @@ def test_ytdlp_does_not_download_format_samples(api, ytdlp):
     ytdlp(video(stream("hd", __needs_testing=True)))
     assert post(api, FB_URL).status_code == 200
     assert len(api.calls) == 1
+
+
+def pin_file(name, **extra):
+    return {"url": f"https://v1.pinimg.com/{name}", "width": 720, "height": 1280, "duration": 57700, **extra}
+
+
+def pin_page(layout, pin, pin_id="664281013778109217"):
+    """A pin page in one of the two layouts that Pinterest was seen serving on 2026-12-18."""
+    image = '<meta property="og:image" content="https://i.pinimg.com/t.jpg"/>'
+    props, replies = {"initialReduxState": {"pins": {}}}, [{"data": {"viewer": None}}]
+    if layout == "props":
+        props["initialReduxState"]["pins"] = {"999": {"title": "related"}, pin_id: pin}
+    else:
+        for found in ({"entityId": "999", "title": "related"}, pin and {"entityId": pin_id, **pin}):
+            replies.append({"data": {"v3GetPinQueryv2": {"data": found or {"__typename": "PinNotFound"}}}})
+    calls = "".join(f'<script>window.__PWS_RELAY_REGISTER_COMPLETED_REQUEST__("%7B%22", {json.dumps(r)});</script>'
+                    for r in replies)
+    return (f'<html>{image}{calls}<script id="__PWS_INITIAL_PROPS__" type="application/json">{json.dumps(props)}'
+            "</script></html>").encode()
+
+
+def serve_page(page, status=200):
+    """Stub: the page for the platform's own host, and an MP4 for every media host."""
+    return lambda req: (status, {}, page) if req.host.startswith("www.") else media(720, 1280)
+
+
+PINS = {
+    "props": {"title": " Origami ", "videos": {"video_list": {
+        "V_720P": pin_file("hd.mp4"), "V_HLSV4": pin_file("x.m3u8")}}},
+    "relay": {"title": "Origami", "videos": {"videoUrls": ["https://v1.pinimg.com/other.mp4"], "videoList": {
+        "vHLSV4": pin_file("x.m3u8"), "v720P": {**pin_file("hd.mp4"), "__typename": "VideoDetail"}}}},
+}
+IDEA_PINS = {
+    "props": {"title": "", "grid_title": "Origami", "videos": None, "story_pin_data": {"pages": [
+        {"blocks": [{"text": "hi"}, {"video": {"video_list": {"V_720P": pin_file("hd.mp4")}}}]},
+        {"blocks": [{"video": {"video_list": {"V_720P": pin_file("second.mp4")}}}]}]}},
+    "relay": {"title": "", "gridTitle": "Origami", "videos": None, "storyPinData": {"pages": [
+        {"blocks": [{"videoDataV2": {"videoListMobile": {"vHLSV3MOBILE": pin_file("x.m3u8")},
+                                     "videoList720P": {"v720P": pin_file("hd.mp4")}}}]},
+        {"blocks": [{"videoDataV2": {"videoList720P": {"v720P": pin_file("second.mp4")}}}]}]}},
+}
+
+
+@pytest.mark.parametrize("layout", ["props", "relay"])
+@pytest.mark.parametrize("pins", [PINS, IDEA_PINS])
+def test_pinterest_reads_both_page_layouts(api, pins, layout):
+    api.stub(serve_page(pin_page(layout, pins[layout])))
+    body = post(api, PIN_URL, details=True).json()
+    assert names(body) == ["hd.mp4"], body
+    assert (body["video_title"], body["duration"], body["thumbnail"]) == ("Origami", 57.7, "https://i.pinimg.com/t.jpg")
+    assert body["available_formats"][0]["format_id"] == "v720p"
+    # The public page and the file, but not the internal endpoint that yt-dlp uses.
+    assert [req.selector for req in api.calls] == ["/pin/664281013778109217/", "/hd.mp4"]
+
+
+@pytest.mark.parametrize("layout", ["props", "relay"])
+@pytest.mark.parametrize("pin,status,code", [
+    (None, 404, "video_not_found"),
+    ({"title": "Photo", "videos": None, "embed": None}, 422, "not_a_video"),
+    ({"title": "Film", "embed": {"src": "http://player.vimeo.com/video/1"}}, 422, "download_unavailable"),
+    ({"title": "Live", "videos": {"videoList": {"vHLSV4": pin_file("x.m3u8")}}}, 422, "download_unavailable"),
+])
+def test_pinterest_failures(api, layout, pin, status, code):
+    api.stub(serve_page(pin_page(layout, pin)))
+    assert_failure(post(api, PIN_URL), status, code, "pinterest")
+    assert len(api.calls) == (MAX_PIN_PAGE_LOADS if "videos" in (pin or {}) and pin["videos"] else 1)
+
+
+def test_pinterest_loads_the_page_again_when_the_file_link_is_missing(api):
+    """Seen for idea pins on 2026-12-18. The MP4 entry is there, but has no URL."""
+    incomplete = {"title": "Origami", "storyPinData": {"pages": [{"blocks": [{"videoDataV2": {
+        "videoList720P": {"v720P": {"duration": 14900}}, "videoList": {"vHLSV3MOBILE": pin_file("x.m3u8")}}}]}]}}
+    pages = iter([pin_page("relay", incomplete), pin_page("relay", incomplete), pin_page("props", IDEA_PINS["props"])])
+    api.stub(lambda req: (200, {"Set-Cookie": "_pinterest_sess=1; Path=/"}, next(pages))
+             if req.host.startswith("www.") else media(720, 1280))
+    assert names(post(api, PIN_URL).json()) == ["hd.mp4"]
+    assert not any(req.has_header("Cookie") for req in api.calls)
+    assert [req.selector for req in api.calls] == ["/pin/664281013778109217/"] * 3 + ["/hd.mp4"]
+
+
+def test_linkedin_reads_the_public_post(api):
+    """Runs yt-dlp's real LinkedIn extractor on a page like the ones LinkedIn served on 2026-12-18."""
+    sources = json.dumps([{"src": f"https://dms.licdn.com/{n}.mp4", "type": "video/mp4", "data-bitrate": 9}
+                          for n in ("sd", "hd")]).replace('"', "&quot;")
+    api.stub(lambda req: (200, {}, f"""<html><meta property="og:title" content="Hello | Jo Doe">
+        <meta property="og:image" content="https://media.licdn.com/t.jpg"><video data-sources="{sources}">""".encode())
+             if req.host == "www.linkedin.com" else serve_media(req))
+    for url in (LI_URL, "https://www.linkedin.com/feed/update/urn:li:ugcPost:6850898786781339649"):
+        body = post(api, url).json()
+        assert names(body) == ["hd.mp4", "sd.mp4"], body
+        assert (body["video_title"], body["thumbnail"]) == ("Hello | Jo Doe", "https://media.licdn.com/t.jpg")
+
+
+@pytest.mark.parametrize("reply,status,code", [
+    ((200, {}, b"<html><title>Only text</title></html>"), 422, "not_a_video"),
+    ((302, {"Location": "/signup/cold-join?session_redirect=x"}, b""), 404, "video_not_found"),
+    ((302, {"Location": "https://www.linkedin.com/authwall?trk=x"}, b""), 404, "video_not_found"),
+    ((404, {}, b""), 404, "video_not_found"),
+    ((999, {}, b""), 422, "platform_blocked"),
+    ((429, {}, b""), 503, "upstream_rate_limited"),
+])
+def test_linkedin_failures(api, reply, status, code):
+    api.stub(lambda req: reply if "/feed/" in req.selector or "/posts/" in req.selector else (200, {}, b"Sign up"))
+    assert_failure(post(api, LI_URL), status, code, "linkedin")

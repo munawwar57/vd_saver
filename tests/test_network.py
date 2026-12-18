@@ -9,7 +9,7 @@ from yt_dlp.networking.exceptions import HTTPError, RequestError
 
 from app.core import network
 from app.core.network import BlockedDestination, DeadlineExceeded, Guard, GuardedSession
-from app.services.platform_detector import FACEBOOK, THREADS
+from app.services.platform_detector import FACEBOOK, PINTEREST, THREADS
 
 PAGE = "https://www.facebook.com/reel/1234567890"
 
@@ -72,7 +72,7 @@ def test_dns_rebinding_cannot_change_the_dialled_address(session, monkeypatch):
 @pytest.mark.parametrize("url", [
     "http://www.facebook.com/x", "https://www.facebook.com:8443/x",
     "https://evil.example/x", "https://facebook.com.evil.example/x", "https://127.0.0.1/x",
-    "https://evilfbcdn.net/x", "https://www.instagram.com/x", "file:///etc/passwd", "ftp://www.facebook.com/x",
+    "https://evilfbcdn.net/x", "https://ab/x", "https://www.instagram.com/x", "file:///etc/passwd", "ftp://www.facebook.com/x",
     "data:text/plain,x",
 ])
 def test_blocked_urls(session, stub, url):
@@ -89,6 +89,14 @@ def test_blocked_redirects(session, stub, location):
     with pytest.raises(BlockedDestination):
         session.fetch(PAGE)
     assert len(stub.calls) == 1
+
+
+def test_country_sites_are_allowed_but_other_subdomains_are_not():
+    guard = Guard(PINTEREST, time.monotonic() + 30)
+    guard.check("https://uk.pinterest.com/pin/1/")
+    for url in ("https://abc.pinterest.com/", "https://u1.pinterest.com/", "https://uk.evil.com/", "https://uk/"):
+        with pytest.raises(BlockedDestination):
+            guard.check(url)
 
 
 def test_credentials_in_a_url_are_blocked(session):

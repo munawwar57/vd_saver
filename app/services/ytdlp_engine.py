@@ -6,13 +6,13 @@ from dataclasses import dataclass, field
 
 from yt_dlp.extractor.facebook import FacebookIE, FacebookReelIE
 from yt_dlp.extractor.instagram import InstagramIE
-from yt_dlp.extractor.tiktok import TikTokIE
 from yt_dlp.networking.exceptions import HTTPError, TransportError
 from yt_dlp.utils import DownloadError, ExtractorError, GeoRestrictedError, YoutubeDLError
 
-from ..core.network import BlockedDestination, DeadlineExceeded, GuardedSession, NetworkStop, redact
+from ..core.network import BlockedDestination, DeadlineExceeded, GuardedSession, redact
 from ..errors import ApiError
 from .platform_detector import Platform
+from .public_pages import BotCheck, LinkedInPostIE, PinPageIE, PlainTikTokIE
 from .url_validator import VideoUrl
 
 log = logging.getLogger("vd_saver")
@@ -39,18 +39,7 @@ class VideoInfo:
     streams: list[Stream] = field(default_factory=list)
 
 
-class BotCheck(NetworkStop):
-    """The platform answered with an anti-bot challenge."""
-
-
-class PlainTikTokIE(TikTokIE):
-    """yt-dlp solves TikTok's anti-bot challenge by itself. This service must not bypass protections."""
-
-    def _solve_challenge_and_set_cookies(self, webpage):
-        raise BotCheck("TikTok asked for a bot check")
-
-
-EXTRACTORS = (FacebookIE, FacebookReelIE, InstagramIE, PlainTikTokIE)
+EXTRACTORS = (FacebookIE, FacebookReelIE, InstagramIE, PlainTikTokIE, LinkedInPostIE, PinPageIE)
 
 
 def lookup(session: GuardedSession, video: VideoUrl) -> VideoInfo:
@@ -97,6 +86,8 @@ def _title(found: dict, platform: Platform) -> str | None:
         title = description or title
     elif platform.name == "facebook" and re.match(r"[\d.,]+[KMB]? (?:views|reactions|shares|comments)\b.* \| ", title):
         title = description or title.split(" | ", 1)[1]  # drop "9.9K views · 339 reactions | "
+    elif platform.name == "linkedin":
+        title = re.sub(r" \| [\d,]+ comments?$", "", title)
     return title or None
 
 
@@ -104,6 +95,8 @@ def _title(found: dict, platform: Platform) -> str | None:
 _MESSAGES = (
     (("no video in this post", "no video formats found"),
      (422, "not_a_video", "This post does not contain a video.")),
+    (("hosted on another site",),
+     (422, "download_unavailable", "This post only embeds a video from another site.")),
     (("permission to view this post", "registered users who follow this account"),
      (403, "private_video", "This video is private.")),
     (("no video found", "empty media response", "not available"),
@@ -148,6 +141,8 @@ def _classify(exc: Exception, cause: Exception, message: str) -> tuple[int, str,
             return 404, "video_not_found", "The video does not exist or was deleted."
         if cause.status == 429:
             return 503, "upstream_rate_limited", "The platform is limiting requests from this server. Try again later."
+        if cause.status == 999:  # LinkedIn's own code for refused automated requests
+            return 422, "platform_blocked", "The platform does not let this server read the video."
         if cause.status in (401, 403):
             return 403, "access_denied", "The platform refused access to this video."
         return 502, "upstream_error", "The platform returned an error. Try again later."

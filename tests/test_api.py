@@ -26,12 +26,12 @@ def assert_failure(response, status, code, platform=None):
     assert body["platform"] == platform
 
 
-def assert_success(response, platform, title, url=MEDIA):
+def assert_success(response, platform, title, url=MEDIA, thumbnail=THUMBNAIL):
     """The exact reply of the first version of this API. Do not loosen it: the app may parse strictly."""
     body = response.json()
     assert response.status_code == 200, body
     assert body == {
-        "success": True, "platform": platform, "video_title": title, "thumbnail": THUMBNAIL,
+        "success": True, "platform": platform, "video_title": title, "thumbnail": thumbnail,
         "available_formats": [{"quality": "1080p", "width": 1080, "height": 1920, "format": "mp4",
                                "size_bytes": 5000, "url": url}],
         "download_url": url, "error": None,
@@ -87,17 +87,16 @@ def test_rejects_oversized_body_and_unknown_routes(api):
     ("facebook", "https://www.facebook.com/watch/?v=1234567890", MEDIA),
     ("instagram", "https://www.instagram.com/nasa/reel/DAbc123/", MEDIA),
     ("tiktok", "https://www.tiktok.com/@a/video/6718335390845095173", "https://v16.tiktokcdn.com/v/clip.mp4"),
+    ("linkedin", "https://www.linkedin.com/feed/update/urn:li:activity:7016901149999955968",
+     "https://dms.licdn.com/v/clip.mp4"),
+    ("pinterest", "https://www.pinterest.com/pin/664281013778109217/", "https://v1.pinimg.com/v/clip.mp4"),
 ])
 def test_success_reply_is_unchanged(api, ytdlp, platform, url, cdn):
     api.stub(lambda req: media())
-    thumbnail = THUMBNAIL if platform != "tiktok" else "https://p16.tiktokcdn.com/t.jpg"
+    thumbnail = cdn.replace("clip.mp4", "t.jpg")
     ytdlp({"id": "1", "title": "Clip", "thumbnail": thumbnail, "duration": 9,
            "formats": [{"format_id": "hd", "url": cdn, "ext": "mp4"}]})
-    response = post(api, url)
-    if platform == "tiktok":
-        assert response.json()["thumbnail"] == thumbnail
-        return
-    assert_success(response, platform, "Clip")
+    assert_success(post(api, url), platform, "Clip", cdn, thumbnail)
 
 
 def test_unexpected_errors_stay_structured(api, monkeypatch):
