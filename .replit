@@ -1,0 +1,11 @@
+modules = ["python-3.12"]
+run = ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8080", "--no-access-log"]
+
+[deployment]
+deploymentTarget = "autoscale"
+build = ["pip", "install", "-r", "requirements.txt"]
+run = ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8080", "--no-access-log"]
+
+[[ports]]
+localPort = 8080
+externalPort = 80
