@@ -1,3 +1,5 @@
 fastapi==0.168.3
 uvicorn==0.58.0
-httpx==0.29.0
+# Platforms change often, so update yt-dlp regularly. README.md explains how.
+yt-dlp==2026.12.12
+certifi==2026.11.20

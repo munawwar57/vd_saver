@@ -1,50 +1,16 @@
-import asyncio
-import hmac
-import os
-import time
 from contextlib import asynccontextmanager
 
-import httpx
-from fastapi import APIRouter, Depends, FastAPI, Request, Security
+from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from fastapi.security import APIKeyHeader
-from pydantic import BaseModel, Field
 from starlette.exceptions import HTTPException
 
+from .api.routes import router
 from .errors import ApiError
-from .platforms import extract
+from .schemas.video import ErrorInfo, ExtractResponse
+from .services.extractor import ExtractionService
 
 MAX_BODY_BYTES = 8 * 1024
-REQUEST_TIMEOUT_SECONDS = 25
-
-
-class ExtractRequest(BaseModel):
-    url: str = Field(min_length=1, max_length=2048)
-
-
-class VideoFormat(BaseModel):
-    quality: str | None
-    width: int | None
-    height: int | None
-    format: str
-    size_bytes: int | None
-    url: str
-
-
-class ErrorInfo(BaseModel):
-    code: str
-    message: str
-
-
-class ExtractResponse(BaseModel):
-    success: bool
-    platform: str | None = None
-    video_title: str | None = None
-    thumbnail: str | None = None
-    available_formats: list[VideoFormat] = []
-    download_url: str | None = None
-    error: ErrorInfo | None = None
 
 
 def error_response(error: ApiError) -> JSONResponse:
@@ -53,33 +19,11 @@ def error_response(error: ApiError) -> JSONResponse:
     return JSONResponse(body.model_dump(), status_code=error.status, headers=error.headers)
 
 
-# Fixed one-minute window per valid API key, held in memory (per server instance).
-_windows: dict[str, tuple[int, int]] = {}
-
-
-def authorize(key: str | None = Security(APIKeyHeader(name="X-API-Key", auto_error=False))) -> None:
-    valid = [k.strip() for k in os.getenv("API_KEYS", "").split(",") if k.strip()]
-    if not valid:
-        raise ApiError(503, "server_misconfigured", "No API keys are configured on this server.")
-    # Compare against every key so timing does not reveal which one matched.
-    if not any([hmac.compare_digest((key or "").encode(), k.encode()) for k in valid]):
-        raise ApiError(401, "unauthorized", "A valid X-API-Key header is required.")
-
-    now = int(time.time())
-    window, count = _windows.get(key, (0, 0))
-    if window != now // 60:
-        window, count = now // 60, 0
-    if count >= int(os.getenv("RATE_LIMIT_PER_MINUTE", "60")):
-        raise ApiError(429, "rate_limited", "Too many requests. Try again shortly.",
-                       headers={"Retry-After": str(60 - now % 60)})
-    _windows[key] = (window, count + 1)
-
-
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    async with httpx.AsyncClient(timeout=10, follow_redirects=False, trust_env=False) as client:
-        app.state.client = client
-        yield
+    app.state.extraction = ExtractionService()
+    yield
+    app.state.extraction.close()
 
 
 app = FastAPI(title="vd_saver API", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
@@ -123,17 +67,4 @@ async def health():
     return {"status": "ok"}
 
 
-api = APIRouter(prefix="/api/v1", dependencies=[Depends(authorize)])
-
-
-@api.post("/extract", response_model=ExtractResponse)
-async def extract_video(body: ExtractRequest, request: Request):
-    try:
-        async with asyncio.timeout(REQUEST_TIMEOUT_SECONDS):
-            result = await extract(request.app.state.client, body.url.strip())
-    except TimeoutError:
-        raise ApiError(504, "upstream_timeout", "The platform took too long to respond.") from None
-    return ExtractResponse(success=True, **result)
-
-
-app.include_router(api)
+app.include_router(router)

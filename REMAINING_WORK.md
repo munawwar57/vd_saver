@@ -7,21 +7,22 @@ Update this file whenever a task below is finished or a fact here changes.
 
 | Area | State |
 | --- | --- |
-| API code (FastAPI) | Done |
-| Automated tests | 86 pass. Platform replies in them are simulated |
-| Local server over real HTTP | Checked: health, API key, rate limit, URL validation, errors |
+| API code (FastAPI and yt-dlp) | Done. The reply format is the same as in the first version |
+| Automated tests | 196 pass. Platform replies in them are simulated |
+| Facebook and Instagram downloads | **Verified** on 2026-12-18 with a local server and public posts |
+| TikTok downloads | **Not working.** TikTok answers with a bot check, which this service must not bypass |
+| Threads downloads | **Not supported** without a token. With a token: never verified |
 | Hosting | **Not deployed.** No public URL exists |
-| Facebook, Instagram, Threads downloads | **Never verified.** No Meta tokens were available |
-| TikTok downloads | Not possible: the official API returns no video file |
-
-Start with task 1. Task 2 needs task 1. Task 3 does not depend on hosting and can be done first or in parallel.
 
 ## Rules set by the owner
 
-- Use official APIs or other authorized public sources only. No page scraping, `yt-dlp`, cookies, logins,
-  private endpoints, or bypassing of private accounts, DRM or anti-bot protection.
-- Never invent a download URL. If the official API gives no file, return a clear error.
-- Never say a platform works until `tests/test_live.py` passes for it with a real token.
+The owner replaced the first version's "official APIs only" rule on 2026-12-18: yt-dlp is now the extraction engine.
+
+- Read only what a platform shows publicly. No logins, account cookies, stolen tokens or private endpoints, and no
+  bypassing of private accounts, DRM, bot checks or other protection.
+- Never invent a download URL. If there is no file, return a clear error.
+- Never say a platform works until `tests/test_live.py` passes for it.
+- Do not break the Android app: keep the paths, the reply fields and the existing error codes.
 - Never commit secrets. This repository is public.
 - Keep the code small. Do not touch the owner's Android app.
 - Anything that costs money or needs card details, passwords or account approval is done by the owner.
@@ -30,14 +31,21 @@ Start with task 1. Task 2 needs task 1. Task 3 does not depend on hosting and ca
 
 | File | Purpose |
 | --- | --- |
-| `app/main.py` | Routes, API key check, rate limit, body size limit, error responses |
-| `app/urls.py` | URL validation, platform recognition, share-link resolving, SSRF protection |
-| `app/platforms.py` | Official API calls per platform, MP4 check |
+| `app/main.py` | App setup, body size limit, error replies, health check |
+| `app/api/routes.py` | `POST /api/v1/extract` |
+| `app/schemas/video.py` | Request and reply fields |
+| `app/core/config.py` | Environment variables |
+| `app/core/security.py` | API key check and rate limit |
+| `app/core/network.py` | The only way out to the internet: host allowlist, SSRF and size limits, deadline |
+| `app/services/platform_detector.py` | The platforms and every host that may be contacted for them |
+| `app/services/url_validator.py` | URL validation, and resolving of share links |
+| `app/services/extractor.py` | Job limits, timeout, short cache |
+| `app/services/ytdlp_engine.py` | Runs yt-dlp, and translates its results and errors |
+| `app/services/format_selector.py` | Chooses formats and checks each link |
+| `app/services/threads_api.py` | Optional official Threads API, only used when a token is set |
 | `app/errors.py` | The error type that becomes JSON |
-| `tests/test_api.py` | Automated tests with simulated platform replies |
-| `tests/test_live.py` | Tests against a running server and the real platforms |
+| `tests/` | `test_api.py` is the Android contract. `test_live.py` uses the real platforms |
 | `render.yaml`, `.replit` | Deployment settings for Render and Replit. Neither has been run yet |
-| `.env.example` | Every environment variable, with comments |
 
 ## Set up locally (PowerShell)
 
@@ -49,7 +57,7 @@ python -m venv .venv
 .venv\Scripts\python.exe -m pytest -q
 ```
 
-Expected: `86 passed, 5 skipped`. The skipped tests are the live ones.
+Expected: `196 passed, 15 skipped`. The skipped tests are the live ones.
 
 Start a local server with a throwaway key:
 
@@ -102,93 +110,84 @@ $env:API_KEY = "YOUR-API-KEY"
 .venv\Scripts\python.exe -m pytest -q tests/test_live.py
 ```
 
-Expected without Meta tokens: `2 passed, 3 skipped` (health check and API key check).
+Expected: `12 passed, 3 skipped`.
 
-**Done when:** `GET /health` returns `{"status":"ok"}` from the public URL and those 2 tests pass.
+**This is the main open risk.** Facebook and Instagram were only checked from a developer PC. Platforms often treat
+the addresses of hosting companies more strictly, so a deployed server may get `login_required`, `upstream_rate_limited`
+or `video_not_found` for posts that work locally. Only this test can show that.
 
-## Task 3: Connect Facebook, Instagram and Threads
+**Done when:** `GET /health` returns `{"status":"ok"}` from the public URL and the Facebook and Instagram
+tests pass.
 
-**Owner must do:** create an app at <https://developers.facebook.com/apps>, get the tokens, and enter them as
-environment variables on the host. Restart or redeploy afterwards.
+## Task 3: Check share links
 
-| Platform | Variables | Needed from Meta |
-| --- | --- | --- |
-| Facebook | `FACEBOOK_ACCESS_TOKEN` | A Page or User access token. Reading videos of a managed Page needs `pages_read_engagement` |
-| Instagram | `INSTAGRAM_ACCESS_TOKEN`, `INSTAGRAM_USER_ID` | A professional Instagram account linked to a Facebook Page, and a Facebook User token with `instagram_basic`, `instagram_manage_insights` and `pages_read_engagement` |
-| Threads | `THREADS_ACCESS_TOKEN` | A Threads user token with `threads_basic`. Other people's public posts also need `threads_profile_discovery` |
-
-- Reading data of people who have no role on the Meta app generally needs Meta's App Review.
-- Before approval, `threads_profile_discovery` can only read a few official Meta accounts, such as `@meta`.
-- Tokens expire. Use long-lived ones: User and Threads tokens last about 60 days, while a Page token made from a
-  long-lived User token has no expiry date. The code does not refresh tokens. Once a token expires, requests
-  return `platform_not_configured`.
-
-References: [long-lived tokens](https://developers.facebook.com/documentation/facebook-login/guides/access-tokens/get-long-lived),
-[Threads tokens](https://developers.facebook.com/documentation/threads/get-started/long-lived-tokens),
-[Instagram Business Discovery](https://developers.facebook.com/documentation/instagram-platform/instagram-api-with-facebook-login/business-discovery),
-[Facebook Video](https://developers.facebook.com/docs/graph-api/reference/video),
-[Threads posts](https://developers.facebook.com/docs/threads/threads-media).
-
-**Done when:** the variables are set and requests no longer return `platform_not_configured`.
-
-## Task 4: Prove that each platform really works
-
-Needs task 3, and a running server (local or deployed). Use a video the token is allowed to read; the owner's own
-post is best. Set only the platforms being tested:
+The short links that the Facebook and Instagram apps create could not be tested, because no live one was available.
+Copy a share link of a public video from each app, then run the live tests with it:
 
 ```powershell
-$env:LIVE_FACEBOOK_URL = "https://www.facebook.com/PAGE/videos/VIDEO_ID"
-$env:LIVE_INSTAGRAM_URL = "https://www.instagram.com/USERNAME/reel/SHORTCODE/"
-$env:LIVE_THREADS_URL = "https://www.threads.com/@USERNAME/post/SHORTCODE"
+$env:LIVE_SHARE_URL = "https://www.facebook.com/share/r/..."
 .venv\Scripts\python.exe -m pytest -q tests/test_live.py
 ```
 
-`BASE_URL` and `API_KEY` must also be set, as in task 2. Each test checks that the API succeeds and that the
-download URL serves a real MP4.
+**Done when:** it passes for both apps, and `README.md` lists those links as checked.
 
-Check these points first, because they come from Meta's documentation and were never tried with a valid token:
+## Task 4: Check the Android app
 
-- Facebook still returns `source`. The documentation page lists it but also carries a notice about a feature
-  removed after Graph API v3.2.
-- Instagram returns `media_url` through Business Discovery, and its `.after(cursor)` paging works.
-- Threads `profile_posts` returns `shortcode` and `media_url`.
-- Media files are on `*.fbcdn.net` or `*.cdninstagram.com`. Any other host is rejected; see `MEDIA_HOSTS` in
-  `app/platforms.py`.
+The app's source was not available when the backend was changed. `tests/test_api.py` proves that the reply format did not
+change, but the app has to be tried too. Points to check:
 
-If one is wrong, fix `app/platforms.py`, update `tests/test_api.py` to match the real reply, and rerun all tests.
+- It shows `error.message` for codes it does not know. New codes are marked in the table below.
+- Its read timeout is at least 30 seconds. A lookup usually takes 3 to 6 seconds, and the server gives up after 25.
 
-**Done when:** the live test passes for the platform, and `README.md` names it as verified with the date.
+## Task 5 (optional): Threads
+
+yt-dlp has no Threads support, and Threads' `robots.txt` forbids automated collection without written permission, so no
+page scraper was written. The official API stays available as an option: set `THREADS_ACCESS_TOKEN` to a Threads user
+token with `threads_basic`. Other people's public posts also need `threads_profile_discovery`, which Meta has to
+approve. Tokens expire after about 60 days. Then run the live tests with `LIVE_THREADS_URL`.
+
+References: [tokens](https://developers.facebook.com/documentation/threads/get-started/long-lived-tokens),
+[posts](https://developers.facebook.com/docs/threads/threads-media).
 
 ## What the errors mean
 
-| Code | Meaning | What to do |
-| --- | --- | --- |
-| `server_misconfigured` | `API_KEYS` is not set | Set it on the host |
-| `unauthorized` | Missing or wrong `X-API-Key` header | Send the right key |
-| `rate_limited` | Over the limit for that key | Wait, or raise `RATE_LIMIT_PER_MINUTE` |
-| `platform_not_configured` | Token missing, invalid or expired | Task 3 |
-| `access_denied` | The token lacks a permission | Add the permission or get App Review |
-| `video_not_found` | Missing, private, or not readable with this token | Try the account owner's own video |
-| `download_unavailable` | The API gave no usable file | Expected for TikTok, licensed music, or when downloads are turned off |
-| `unresolved_link` | A short share link did not lead to a video | Use the full video URL |
-| `invalid_request`, `invalid_url` | The request body or the link is wrong | Fix the request |
-| `unsupported_platform` | The link is not from one of the four platforms | Nothing to fix |
-| `upstream_rate_limited` | Meta's own API limit was reached | Wait and try again |
-| `upstream_error`, `upstream_timeout` | The platform failed or was too slow | Retry. If it continues, test the token in Meta's Graph API Explorer |
-| `http_error`, `internal_error` | Wrong path or method, or a bug in this service | Check the URL, then the host's logs |
+Codes marked "new" did not exist in the first version.
+
+| Code | Status | Meaning | What to do |
+| --- | --- | --- | --- |
+| `invalid_request` | 411, 413, 422 | The request body is wrong | Fix the request |
+| `invalid_url` | 400 | Malformed link, or not a link to a single video | Use the link of the video itself |
+| `unsupported_platform` | 422 | Not one of the four platforms | Nothing to fix |
+| `unresolved_link` | 422 | A short share link did not lead to a video | Use the full video URL |
+| `private_video` (new) | 403 | The video is private | Nothing to fix |
+| `login_required` (new) | 403 | Only shown to logged-in users, for example because of an age limit | Nothing to fix |
+| `access_denied` | 403 | The platform refused access, or blocks the server's region | Nothing to fix |
+| `video_not_found` | 404 | Deleted, private or login-only. Platforms often do not say which | Check it in a private browser window |
+| `not_a_video` | 422 | The post has no video | Nothing to fix |
+| `download_unavailable` | 422 | No complete file is offered, or no link passed the check | Nothing to fix |
+| `platform_blocked` (new) | 422 | The platform wants a bot check | Expected for TikTok |
+| `platform_not_configured` | 503 | Threads without a valid token | Task 5 |
+| `rate_limited` | 429 | Over the limit for this API key | Wait, or raise `RATE_LIMIT_PER_MINUTE` |
+| `server_busy` (new) | 503 | Too many lookups at once | Wait, or raise `MAX_CONCURRENT_EXTRACTIONS` |
+| `upstream_rate_limited` | 503 | The platform limits this server | Wait |
+| `upstream_error` | 502 | The platform failed, or its page changed | Retry. If it continues, update yt-dlp |
+| `upstream_timeout` | 504 | The lookup took more than 25 seconds | Retry |
+| `unauthorized` | 401 | Missing or wrong `X-API-Key` header | Send the right key |
+| `server_misconfigured` | 503 | `API_KEYS` is not set | Set it on the host |
+| `http_error`, `internal_error` | any, 500 | Wrong path or method, or a bug in this service | Check the URL, then the host's logs |
+
+The log has one line per failed lookup with the reason that yt-dlp gave. URL parameters are removed from it.
 
 ## Known limits
 
 These are not bugs. Change them only if the owner asks.
 
-- An Instagram link without a username, like `/reel/CODE`, only finds posts of the connected account. The official
-  API has no lookup by link, so most links copied from the Instagram app cannot be resolved for other accounts.
-- Instagram and Threads search only the newest posts: up to 5 pages (about 250 and 500 posts). See `MAX_PAGES`.
-- Meta gives one file per video, so `available_formats` normally has one entry.
-- `quality` is `null` when the MP4 stores its size information at the end of the file.
-- Posts with several photos or videos return `not_a_video`.
-- The rate limit is kept in memory per server instance and resets on restart.
+- Facebook sometimes offers its highest resolution only as separate video and audio files. Those are left out of the
+  normal reply, because merging them needs FFmpeg, disk space and far more server time.
+- A post with several videos returns one: the one that `img_index` names, otherwise the first.
+- Live streams, stories, highlights and whole profiles are not supported.
+- The same video is answered from memory for 2 minutes (`CACHE_TTL_SECONDS`).
+- The rate limit is kept in memory per server process and resets on restart.
 - All users of one API key share its limit. A key built into a mobile app can be extracted, and every user of the
   app would share 60 requests per minute.
-- Meta's and TikTok's oEmbed endpoints are not used on purpose. Meta restricts theirs to showing embeds, and
-  TikTok's returned no title or thumbnail and accepted a video ID that does not exist.
+- There is no download proxy, because the Facebook and Instagram links work without one.
