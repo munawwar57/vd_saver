@@ -18,5 +18,7 @@ returned. They are temporary, so use them straight away.
 Run: `pip install -r requirements-dev.txt`, set the variables in `.env.example`, then
 `uvicorn app.main:app --port 8080`. Test: `python -m pytest`; `tests/test_live.py` checks a running server.
 
+On Render, deploy `render.yaml` as a Blueprint; it generates `API_KEYS`.
+
 On Replit, put the variables in Secrets and publish; `.replit` holds the build and start commands. The rate
 limit is counted per server instance, so set the deployment's maximum to 1 instance for an exact limit.
